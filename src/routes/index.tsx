@@ -1,23 +1,93 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute } from '@tanstack/react-router';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowRight, Check, ChevronDown, ChevronRight, Clock3, Copy, Flame, Gift, History, Info, Minus, Play, Plus, Search, Settings2, ShieldCheck, Sparkles, Square, Trophy, Users, X, Zap } from 'lucide-react';
+import background from '@/assets/casino-atmosphere.png.asset.json';
+import { chooseWinners, clampDuration, demoNames, eligibleNames } from '@/lib/giveaway';
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
-export const Route = createFileRoute("/")({
-  component: Index,
+type Stage = 'CLOSED' | 'LIVE' | 'DRAWING' | 'COMPLETE';
+type PastDraw = { id: number; time: string; prize: number; entrants: number; winners: string[]; sample?: boolean };
+const initialHistory: PastDraw[] = [
+  { id: 1, time: 'Today, 14:43', prize: 100, entrants: 65, winners: ['MoonRider', 'LuckyFox', 'BFGHunter', 'SpinMaster', 'JackpotJoe'], sample: true },
+  { id: 2, time: 'Today, 14:17', prize: 250, entrants: 112, winners: ['NeonTiger', 'WildCardWill', 'DiamondHands'], sample: true },
+  { id: 3, time: 'Yesterday, 21:06', prize: 100, entrants: 48, winners: ['RocketRick', 'LunaBFG', 'CryptoKing77'], sample: true },
+];
+export const Route = createFileRoute('/')({
+  validateSearch: (s: Record<string, unknown>): { q?: string } => typeof s['q'] === 'string' && s['q'] ? { q: s['q'] } : {},
+  head: () => ({ meta: [
+    { title: 'Smoki Giveaway × BetFury | Live Draw Arena' },
+    { name: 'description', content: 'The community takes center stage. Set up your giveaway and experience the Smoki Live Draw Arena.' },
+    { property: 'og:title', content: 'Smoki Giveaway × BetFury' },
+    { property: 'og:description', content: 'Your community. Your giveaway. One unforgettable draw.' },
+    { property: 'og:type', content: 'website' }, { name: 'twitter:card', content: 'summary_large_image' },
+  ] }), component: Giveaway,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+function Giveaway() {
+  const { q = '' } = Route.useSearch(); const navigate = Route.useNavigate();
+  const [hydrated, setHydrated] = useState(false);
+  const [stage, setStage] = useState<Stage>('CLOSED');
+  const [prize, setPrize] = useState(100); const [winnerCount, setWinnerCount] = useState(5); const [duration, setDuration] = useState(10);
+  const [remaining, setRemaining] = useState(600); const [excluded, setExcluded] = useState(['Smoki', 'BetFuryBot']); const [excludeInput, setExcludeInput] = useState('');
+  const [entrants, setEntrants] = useState<string[]>([]); const [winners, setWinners] = useState<string[]>([]); const [rolling, setRolling] = useState(''); const [revealed, setRevealed] = useState<string[]>([]);
+  const [past, setPast] = useState(initialHistory); const [expanded, setExpanded] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState(false); const [copied, setCopied] = useState(false); const [apiOpen, setApiOpen] = useState(false);
+  const [apiMessage, setApiMessage] = useState(''); const [started, setStarted] = useState('—'); const [updated, setUpdated] = useState('—');
+  const drawTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const locked = stage === 'LIVE' || stage === 'DRAWING';
+  const eligible = eligibleNames(entrants, excluded); const filtered = eligible.filter(name => name.toLowerCase().includes(q.toLowerCase()));
+  useEffect(() => { setHydrated(true); return () => { if (drawTimer.current) clearInterval(drawTimer.current); }; }, []);
+  useEffect(() => {
+    if (stage !== 'LIVE') return;
+    const timer = setInterval(() => {
+      setRemaining(prev => { if (prev <= 1) { setStage('CLOSED'); return 0; } return prev - 1; });
+      setEntrants(prev => demoNames.slice(0, Math.min(demoNames.length, prev.length + 1)));
+      setUpdated(new Date().toLocaleTimeString('en-GB'));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [stage]);
+  function start() {
+    setWinners([]); setEntrants([]); setRemaining(duration * 60); setStage('LIVE');
+    setStarted(new Date().toLocaleTimeString('en-GB')); setUpdated(new Date().toLocaleTimeString('en-GB'));
+  }
+  function draw() {
+    if (!eligible.length || stage !== 'CLOSED' || winners.length) return;
+    const selected = chooseWinners(eligible, winnerCount); setRevealed([]); setStage('DRAWING');
+    let ticks = 0;
+    const finish = () => { setWinners(selected); setStage('COMPLETE'); setRolling(''); setPast(prev => [{ id: Date.now(), time: new Date().toLocaleTimeString('en-GB'), prize, entrants: eligible.length, winners: selected }, ...prev]); };
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+    drawTimer.current = setInterval(() => {
+      setRolling(eligible[Math.floor(Math.random() * eligible.length)] ?? ''); ticks++;
+      if (ticks >= 16 && (ticks - 16) % 7 === 0) setRevealed(selected.slice(0, Math.floor((ticks - 16) / 7) + 1));
+      if (ticks >= 16 + selected.length * 7) { if (drawTimer.current) clearInterval(drawTimer.current); drawTimer.current = null; finish(); }
+    }, 90);
+  }
+  async function copyWinners() { try { await navigator.clipboard.writeText(winners.map((name, i) => `#${i + 1} ${name}`).join('\n')); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { setApiMessage('Clipboard unavailable. Select the winner names to copy them.'); setApiOpen(true); } }
+  function addExcluded() { const name = excludeInput.trim(); if (name && !excluded.some(n => n.toLowerCase() === name.toLowerCase())) setExcluded(prev => [...prev, name]); setExcludeInput(''); }
+  const minutes = Math.floor(remaining / 60).toString().padStart(2, '0'); const seconds = (remaining % 60).toString().padStart(2, '0');
+  const progress = remaining / (duration * 60);
+  return <div className="arena-app">
+    <header className="topbar"><div className="brand"><div className="avatar"><Flame size={25}/></div><div><div className="brand-name">SMOKI <span>GIVEAWAY</span></div><div className="brand-sub">COMMUNITY POWERED</div></div><span className="brand-cross">×</span><div className="betfury">Bet<span>Fury</span><Flame size={21}/></div></div><div className="header-right"><button className="connection" onClick={() => setApiOpen(true)}><span className="status-dot demo-dot"/> Demo connection <ChevronDown size={13}/></button><div className={`status-badge ${stage === 'LIVE' || stage === 'DRAWING' ? 'is-live' : ''}`}><span className="status-dot"/>{stage === 'COMPLETE' ? 'CLOSED' : stage}</div></div></header>
+    <main className="main-container">
+      <section className="intro"><img src={background.url} alt="" className="casino-background" fetchPriority="high"/><div className="intro-glow"/><div className="intro-copy"><div className="eyebrow"><span/> THE LIVE DRAW ARENA</div><h1>YOUR COMMUNITY.<br/><span>THEIR LUCKY MOMENT.</span></h1><p>A little luck. A big moment. Let’s make someone’s day.</p></div><div className="intro-side"><div className="community-label"><Users size={15}/> BETFURY COMMUNITY</div><span>Powered by you. Won by them.</span></div></section>
+      <div className="workspace">
+        <aside className="panel setup"><div className="panel-heading"><h2><Settings2 size={18}/> Giveaway setup</h2><span className="step-label">01 / SETUP</span></div><div className="setup-body">
+          <label className="field-label" htmlFor="prize">Prize pool <span>USDT</span></label><div className="prize-input"><span>$</span><input id="prize" type="number" min="1" value={prize} disabled={locked} onChange={e => setPrize(Math.max(1, Number(e.target.value)))}/><span className="currency">USDT</span></div>
+          <div className="two-fields"><div><label className="field-label" htmlFor="winners">Winners</label><div className="stepper"><button aria-label="Fewer winners" disabled={locked || winnerCount <= 1} onClick={() => setWinnerCount(n => n - 1)}><Minus size={14}/></button><input id="winners" type="number" min="1" max="100" disabled={locked} value={winnerCount} onChange={e => setWinnerCount(Math.max(1, Math.min(100, Number(e.target.value))))}/><button aria-label="More winners" disabled={locked || winnerCount >= 100} onClick={() => setWinnerCount(n => n + 1)}><Plus size={14}/></button></div></div><div><label className="field-label" htmlFor="duration">Duration <span>min</span></label><div className="stepper"><button aria-label="Shorter duration" disabled={locked || duration <= 1} onClick={() => { setDuration(n => n - 1); setRemaining((duration - 1) * 60); }}><Minus size={14}/></button><input id="duration" type="number" min="1" max="350" disabled={locked} value={duration} onChange={e => { const d = clampDuration(Number(e.target.value)); setDuration(d); setRemaining(d * 60); }}/><button aria-label="Longer duration" disabled={locked || duration >= 350} onClick={() => { setDuration(n => n + 1); setRemaining((duration + 1) * 60); }}><Plus size={14}/></button></div></div></div>
+          <div className="quick-times">{[5, 10, 30].map(d => <button key={d} className={duration === d ? 'selected' : ''} disabled={locked} onClick={() => { setDuration(d); setRemaining(d * 60); }}>{d} min</button>)}</div><p className="field-help"><Clock3 size={12}/> Up to 350 minutes. Make every minute count.</p>
+          <div className="exclusion-label"><label className="field-label" htmlFor="excluded">Excluded usernames</label><Info size={13}/></div><div className="exclusions"><div className="tag-list">{excluded.map(name => <span className="tag" key={name}>{name}<button disabled={locked} aria-label={`Remove ${name}`} onClick={() => setExcluded(prev => prev.filter(n => n !== name))}><X size={11}/></button></span>)}</div><input id="excluded" disabled={locked} value={excludeInput} onChange={e => setExcludeInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addExcluded(); } }} onBlur={addExcluded} placeholder="Add username + Enter"/></div><p className="field-help">Case-insensitive. Bots don’t get lucky.</p>
+          <div className="setup-actions"><button className={`gold-button start-button ${stage === 'CLOSED' && eligible.length && !winners.length ? 'inactive-start' : ''}`} disabled={locked} onClick={start}><Play size={15} fill="currentColor"/> Start giveaway <ArrowRight size={16}/></button><div className="secondary-actions"><button className={stage === 'LIVE' ? 'end-button active' : 'end-button'} disabled={stage !== 'LIVE'} onClick={() => { setStage('CLOSED'); setRemaining(0); }}><Square size={12}/> End now</button><button className="cancel-button" disabled={!locked && !entrants.length} onClick={() => setConfirm(true)}><X size={14}/> Cancel</button></div></div><div className="privacy-note"><ShieldCheck size={14}/> Fair draw. Real community.</div>
+        </div></aside>
+        <div className="arena-column">
+          <section className={`panel live-panel ${stage === 'LIVE' ? 'live-state' : ''}`}><div className="panel-heading"><h2><Zap size={18}/> Live arena</h2><span className={`small-state ${stage === 'LIVE' ? 'red' : ''}`}><span className="status-dot"/>{stage === 'LIVE' ? 'GIVEAWAY IS LIVE' : stage === 'DRAWING' ? 'FINDING YOUR WINNERS' : stage === 'COMPLETE' ? 'DRAW COMPLETE' : 'READY WHEN YOU ARE'}</span></div><div className="arena-stats"><div className={`countdown ${stage === 'LIVE' ? 'running' : ''}`}><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="89" className="ring-track"/><circle cx="100" cy="100" r="89" className="ring-progress" strokeDasharray="559.2" strokeDashoffset={559.2 * (1 - progress)}/></svg><div className="timer-content"><Clock3 size={19}/><strong>{minutes}<span>:</span>{seconds}</strong><span className="timer-label">{stage === 'LIVE' ? 'TIME REMAINING' : 'ON THE CLOCK'}</span></div></div><div className="prize-stats"><div className="stat-label"><Gift size={14}/> THE PRIZE POOL</div><div className="big-prize">${prize.toLocaleString('en-US')}<span>USDT</span></div><div className="prize-divider"/><div className="entrant-stat"><div className="people-icon"><Users size={22}/></div><div><strong key={eligible.length}>{eligible.length}</strong><span>eligible entrants</span></div><div className="winner-stat"><Trophy size={15}/><b>{winnerCount}</b><span>winners</span></div></div></div></div><div className="arena-meta"><span>Started <b>{started}</b></span><span>Last update <b>{updated}</b></span><span className="demo-note">DEMO MODE</span></div></section>
+          <section className={`panel draw-panel ${stage === 'COMPLETE' ? 'celebration' : ''}`}><div className="panel-heading"><h2><Trophy size={18}/> The lucky draw</h2><span className="step-label">02 / THE MOMENT</span></div><div className="draw-content">{stage === 'DRAWING' ? <div className="slot-drawing"><span className="slot-arrow">▼</span><div className="slot-reels">{Array.from({ length: Math.min(winnerCount, eligible.length) }, (_, i) => <div className={`slot-reel ${revealed[i] ? 'settled' : 'spinning'}`} key={i}><span className="reel-rank">#{i + 1}</span><span className="reel-faded">{demoNames[(i + 3) % demoNames.length]}</span><strong>{revealed[i] || rolling || 'Good luck…'}</strong><span className="reel-faded">{demoNames[(i + 8) % demoNames.length]}</span>{revealed[i] && <Trophy size={12}/>}</div>)}</div><span className="drawing-caption">A little suspense. A lot of luck.</span></div> : winners.length ? <><div className="winner-heading"><Sparkles size={15}/> THE LUCKY ONES</div><div className="winner-cards">{winners.map((name, i) => <div className="winner-card" key={name} style={{ animationDelay: `${i * 0.12}s` }}><span className="winner-rank">#{i + 1}</span><Trophy size={18}/><strong>{name}</strong><span className="winner-amount">${(prize / winners.length).toFixed(2)}</span></div>)}</div><div className="confetti" aria-hidden="true">{Array.from({ length: 22 }, (_, i) => <i key={i} style={{ left: `${i * 4.5}%`, animationDelay: `${(i % 6) * .12}s` }}/>)}</div></> : <div className="draw-empty"><div className="trophy-ornament"><Sparkles size={16}/><Trophy size={37}/><Sparkles size={12}/></div><h3>A winning moment is waiting.</h3><p>{stage === 'LIVE' ? 'Your community is joining. End the giveaway to draw.' : eligible.length ? 'Entries are closed. Let luck take the wheel.' : 'Start your giveaway, gather your community, then let luck decide.'}</p><div className="ghost-reels"><span>MoonRider</span><span>LuckyFox</span><span>BFGHunter</span></div></div>}</div><div className="draw-footer"><span><ShieldCheck size={13}/> Random. Fair. Unforgettable.</span><div><button className="gold-button" disabled={stage !== 'CLOSED' || !eligible.length || !!winners.length} onClick={draw}><Sparkles size={14}/> Draw winners</button><button className="copy-button" disabled={!winners.length} onClick={copyWinners}>{copied ? <Check size={14}/> : <Copy size={14}/>} {copied ? 'Copied ✓' : 'Copy winners'}</button></div></div></section>
+        </div>
+      </div>
+      <section className="panel entrants-panel"><div className="panel-heading"><h2><Users size={18}/> The community <span className="count-chip">{eligible.length}</span></h2><div className="search-field"><Search size={14}/><input aria-label="Search entrant" placeholder="Search entrant…" value={q} onChange={e => navigate({ to: '.', search: e.target.value ? { q: e.target.value } : {}, replace: true })}/></div></div><div className="entrant-content">{!eligible.length ? <div className="entrants-empty"><div className="mini-avatars"><span>M</span><span>L</span><span>B</span></div><p>Your next winner could be anyone.<span>Entrants will appear here when the giveaway starts.</span></p><span className="awaiting"><span className="status-dot"/> Waiting for the community</span></div> : filtered.length ? <div className="entrant-grid">{filtered.map((name, i) => <div className="entrant-item" key={name}><span className={`user-icon tone-${i % 4}`}>{name.slice(0, 1)}</span><span>{name}</span><Check size={12}/></div>)}</div> : <p className="no-results">No entrants match “{q}”.</p>}</div></section>
+      <section className="history-section"><div className="history-heading"><h2><History size={19}/> Past lucky moments</h2><span>{past.length} giveaways <span className="history-sample">· Sample history included</span></span></div><div className="history-list">{past.map(item => <div className={`history-card ${expanded === item.id ? 'expanded' : ''}`} key={item.id}><button className="history-row" aria-expanded={expanded === item.id} aria-label={`View draw ${item.time}`} onClick={() => setExpanded(expanded === item.id ? null : item.id)}><div className="history-icon"><Trophy size={19}/></div><div className="history-date"><strong>{item.time}</strong><span>Completed giveaway {item.sample ? '· Demo' : ''}</span></div><span className="history-prize">${item.prize} <small>USDT</small></span><span className="history-entrants"><Users size={14}/>{item.entrants} entrants</span><div className="history-tags">{item.winners.slice(0, 2).map(name => <span key={name}>{name}</span>)}{item.winners.length > 2 && <span className="more-tag">+{item.winners.length - 2}</span>}</div>{expanded === item.id ? <ChevronDown size={17}/> : <ChevronRight size={17}/>}</button>{expanded === item.id && <div className="history-details">{item.winners.map((name, i) => <span key={name}><Trophy size={12}/><b>#{i + 1}</b> {name}</span>)}</div>}</div>)}</div></section>
+      <footer className="page-footer"><span><Flame size={13}/> MADE FOR THE COMMUNITY. BUILT FOR THE MOMENT.</span><span>Smoki Giveaway <span className="footer-cross">×</span> BetFury</span></footer>
+    </main>
+    {hydrated && <span data-testid="app-ready" hidden/>}
+    {confirm && <div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="cancel-title" className="modal"><div className="modal-icon"><X size={24}/></div><h2 id="cancel-title">Cancel this giveaway?</h2><p>Current entries and this draw will be cleared. Previous giveaways will stay in your history.</p><div className="modal-actions"><button className="copy-button" onClick={() => setConfirm(false)}>Keep giveaway</button><button className="cancel-button" onClick={() => { if (drawTimer.current) clearInterval(drawTimer.current); setStage('CLOSED'); setEntrants([]); setWinners([]); setRemaining(duration * 60); setStarted('—'); setUpdated('—'); setConfirm(false); }}>Yes, cancel</button></div></section></div>}
+    {apiOpen && <div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-labelledby="api-title" className="modal"><button className="modal-close" aria-label="Close connection details" onClick={() => setApiOpen(false)}><X size={20}/></button><div className="modal-icon"><Zap size={24}/></div><h2 id="api-title">BetFury connection</h2><p>This is an interactive design demo. Entrants are sample usernames, not live BetFury chat participants.</p><div className="connection-detail"><span className="status-dot demo-dot"/> API not configured</div><p className="api-help">Your existing participant API and token configuration can be connected once the current source is available. No token is stored in this demo.</p>{apiMessage && <p role="status">{apiMessage}</p>}<button className="gold-button" onClick={() => setApiMessage('No live API is configured. Demo controls are ready to try.')}><Zap size={15}/> Test connection</button></section></div>}
+  </div>;
 }

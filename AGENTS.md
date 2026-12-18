@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## App architecture
+- Keep the giveaway at the index route with client-safe draw helpers in src/lib/giveaway.ts; the current implementation is an explicitly labeled design demo, not a live BetFury integration.
+- Use semantic dark casino tokens in src/styles.css and respect reduced-motion preferences for the draw animation.
